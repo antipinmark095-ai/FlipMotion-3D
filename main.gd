@@ -3,6 +3,7 @@ extends Node3D
 const BAR := Vector3(0, 4.8, 0)
 const REACH := 1.65
 var actor: Node3D
+var visual: Node3D
 var camera: Camera3D
 var counter: Label
 var status: Label
@@ -61,19 +62,20 @@ func _ready() -> void:
 		piece(self, Vector3(0,2.4,z), Vector3(0.13,4.8,0.13), Color("#526779"))
 	piece(self, BAR, Vector3(0.16,0.16,2.65), Color("#e0a344"))
 	actor = pivot(self, BAR)
+	visual = pivot(actor, Vector3.ZERO)
 	var skin := Color("#e9b18b")
 	var shirt := Color("#347cdd")
 	var pants := Color("#263951")
-	piece(actor, Vector3(0,-1.65,0), Vector3(0.58,0.9,0.58), shirt, true)
-	piece(actor, Vector3(0,-0.99,0), Vector3(0.51,0.54,0.51), skin, true)
-	piece(actor, Vector3(-0.02,-0.82,0), Vector3(0.52,0.25,0.52), pants, true)
+	piece(visual, Vector3(0,-1.65,0), Vector3(0.58,0.9,0.58), shirt, true)
+	piece(visual, Vector3(0,-0.99,0), Vector3(0.51,0.54,0.51), skin, true)
+	piece(visual, Vector3(-0.02,-0.82,0), Vector3(0.52,0.25,0.52), pants, true)
 	for side in [-1.0,1.0]:
-		var arm := pivot(actor, Vector3(0,-1.32,side*0.25))
+		var arm := pivot(visual, Vector3(0,-1.32,side*0.25))
 		piece(arm, Vector3(0,0.37,0), Vector3(0.21,0.78,0.21), skin, true)
 		piece(arm, Vector3(0,1.0,0), Vector3(0.19,0.68,0.19), skin, true)
 		piece(arm, Vector3(0,1.31,0), Vector3(0.22,0.23,0.22), skin, true)
 		arm_nodes.append(arm)
-		var leg := pivot(actor, Vector3(0,-2.04,side*0.15))
+		var leg := pivot(visual, Vector3(0,-2.04,side*0.15))
 		piece(leg, Vector3(0,-0.43,0), Vector3(0.25,0.9,0.25), pants, true)
 		piece(leg, Vector3(0.09,-0.9,0), Vector3(0.42,0.24,0.27), Color("#f1f3f5"), true)
 		leg_nodes.append(leg)
@@ -154,6 +156,7 @@ func release() -> void:
 	var center := actor.position + Vector3(0,-REACH,0).rotated(Vector3.BACK,angle)
 	velocity = Vector3(cos(angle),sin(angle),0) * spin * REACH + Vector3(0,2.6,0)
 	actor.position = center
+	visual.position.y = REACH
 	update_ui()
 
 func _physics_process(delta: float) -> void:
@@ -183,16 +186,15 @@ func _physics_process(delta: float) -> void:
 			held = true
 			catches += 1
 			actor.position = BAR
+			visual.position.y = 0.0
 			spin = clampf(spin,-7.5,7.5)
-		elif actor.position.y < 0.7:
-			actor.position.y = 0.7
+		elif actor.position.y < 1.4:
+			actor.position.y = 1.4
 			velocity = Vector3.ZERO
 			spin = 0.0
 			status.text = "LANDED — RESTART"
 			return
 	actor.rotation.z = angle
 	for i in range(arm_nodes.size()):
-		arm_nodes[i].position.y = -1.32 if held else -1.32 + REACH
-		leg_nodes[i].position.y = -2.04 if held else -2.04 + REACH
 		leg_nodes[i].rotation.z = sin(angle*1.5 + float(i)*0.3)*0.22
 	update_ui()
