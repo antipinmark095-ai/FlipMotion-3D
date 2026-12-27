@@ -34,13 +34,24 @@ jobs:
         run: |
           export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           godot --headless --editor --import --quit
-          godot --headless --export-pack Android "$PWD/build/game.pck"
-          test -s build/game.pck
+          godot --headless --export-pack Android "$PWD/build/game.zip"
+          test -s build/game.zip
           cp "$HOME/.local/share/godot/export_templates/4.3.stable/android_debug.apk" build/unsigned.apk
-          python3 -c 'import zipfile; z=zipfile.ZipFile("build/unsigned.apk","a"); z.write("build/game.pck","assets/game.pck",compress_type=zipfile.ZIP_STORED); z.close()'
+          python3 - <<'PY'
+          import zipfile, struct
+          with zipfile.ZipFile("build/game.zip") as src, zipfile.ZipFile("build/unsigned.apk", "a") as dst:
+              assert "project.binary" in src.namelist(), src.namelist()
+              for entry in src.infolist():
+                  if not entry.is_dir():
+                      dst.writestr("assets/" + entry.filename, src.read(entry), compress_type=zipfile.ZIP_STORED)
+              if "assets/_cl_" not in dst.namelist():
+                  dst.writestr("assets/_cl_", struct.pack("<I", 0))
+          PY
           "$ANDROID_HOME/build-tools/34.0.0/zipalign" -f 4 build/unsigned.apk build/aligned.apk
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --key-pass pass:android --out build/FlipMotion.apk build/aligned.apk
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify build/FlipMotion.apk
+          unzip -t build/FlipMotion.apk
+          unzip -l build/FlipMotion.apk | grep assets/project.binary
       - uses: actions/upload-artifact@v4
         with:
           name: FlipMotion-APK
