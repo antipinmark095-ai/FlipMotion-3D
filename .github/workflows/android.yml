@@ -32,8 +32,16 @@ jobs:
           printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\nexport/android/debug_keystore = "%s/.android/debug.keystore"\n' "$ANDROID_HOME" "$JAVA_HOME" "$HOME" > ~/.config/godot/editor_settings-4.3.tres
       - name: Export
         run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$HOME/.android/debug.keystore"
+          export GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey
+          export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android
+          export XDG_CONFIG_HOME="$HOME/.config"
+          export XDG_DATA_HOME="$HOME/.local/share"
+          test -s "$XDG_DATA_HOME/godot/export_templates/4.3.stable/android_debug.apk"
+          "$ANDROID_HOME/platform-tools/adb" start-server
           godot --headless --editor --import --quit
-          godot --headless --export-debug Android build/FlipMotion.apk
+          godot --headless --verbose --export-debug Android "$PWD/build/FlipMotion.apk"
           test -s build/FlipMotion.apk
       - uses: actions/upload-artifact@v4
         with:
