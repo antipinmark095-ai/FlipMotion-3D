@@ -15,6 +15,8 @@ var catches := 0
 var drive := 0.0
 var tuck := false
 var pose := ""
+var started := false
+const RU := {"ARCH":"Прогиб","PIKE":"Складка","LAYOUT":"Прямо","TUCK":"Группировка","SQUAT":"Присед","LET GO":"Отпустить","STICK":"Фиксация","SLOW":"Замедлить","↻":"↻"}
 var motors: Array[HingeJoint3D] = []
 var targets: Array[float] = []
 var follow: Camera3D
@@ -59,6 +61,7 @@ func fixed(p: Vector3, size: Vector3, color: Color, solid: bool) -> StaticBody3D
 func part(p: Vector3, size: Vector3, color: Color, weight: float) -> RigidBody3D:
 	var b := RigidBody3D.new()
 	b.mass = weight
+	b.freeze = true
 	b.collision_layer = 2
 	b.collision_mask = 1
 	b.axis_lock_linear_z = true
@@ -97,7 +100,7 @@ func hinge(a: PhysicsBody3D, b: PhysicsBody3D, p: Vector3, lower: float, upper: 
 	j.set_param(HingeJoint3D.PARAM_LIMIT_UPPER,upper)
 	motors.append(j)
 	targets.append(0.0)
-	j.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR,true)
+	j.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR,false)
 	j.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE,0.65)
 
 func _ready() -> void:
@@ -117,7 +120,7 @@ func _ready() -> void:
 	sun.rotation_degrees = Vector3(-45,-35,0)
 	sun.shadow_enabled = true
 	fixed(Vector3(0,-0.2,0),Vector3(80,0.4,10),Color("#8598a7"),true)
-	for z in [-1.25,1.25]:
+	for z in [-1.25]:
 		fixed(Vector3(0,2.4,z),Vector3(0.13,4.8,0.13),Color("#526779"),false)
 	anchor = fixed(BAR,Vector3(0.16,0.16,2.65),Color("#e0a344"),false)
 	bars.append(anchor)
@@ -155,7 +158,7 @@ func _ready() -> void:
 		legs.append(shin)
 		feet.append(foot)
 	attach(false)
-	torso.apply_central_impulse(Vector3(3.0,0,0))
+	Engine.time_scale = 1.0
 	var camera := Camera3D.new()
 	add_child(camera)
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
@@ -164,6 +167,8 @@ func _ready() -> void:
 	camera.current = true
 	follow = camera
 	make_ui()
+	counter.text = str(catches)
+	status.text = "ПЕРЕХВАТЫ"
 
 func attach(count: bool) -> void:
 	for hand in hands:
@@ -176,7 +181,15 @@ func attach(count: bool) -> void:
 		cfg.set_value("score","catches",catches)
 		cfg.save(SAVE)
 
+func start_motion() -> void:
+	if started:
+		return
+	started = true
+	for b in bodies:
+		b.freeze = false
+
 func release() -> void:
+	start_motion()
 	if not held:
 		grab_requested = true
 		return
@@ -189,6 +202,12 @@ func release() -> void:
 	
 
 func _physics_process(delta: float) -> void:
+	counter.text = str(catches)
+	status.text = "ПЕРЕХВАТЫ"
+	if not started:
+		if Input.is_action_just_pressed("ui_accept"):
+			release()
+		return
 	var desired := [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]
 	if pose == "ARCH":
 		desired[1] = -0.4
@@ -207,8 +226,10 @@ func _physics_process(delta: float) -> void:
 		var a := j.get_node(j.node_a) as RigidBody3D
 		var b := j.get_node(j.node_b) as RigidBody3D
 		var error := wrapf(float(desired[i]) - (b.rotation.z-a.rotation.z),-PI,PI)
-		j.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY,clampf(error*9.0,-12.0,12.0))
-		j.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE,0.8 if pose != "" else 0.3)
+		var relative_speed := b.angular_velocity.z - a.angular_velocity.z
+		var torque := clampf(error*12.0-relative_speed*2.5,-8.0,8.0)
+		b.apply_torque(Vector3(0,0,torque))
+		a.apply_torque(Vector3(0,0,-torque))
 	if held and pose == "ARCH":
 		var offset := torso.position-anchor.position
 		var tangent := Vector3(-offset.y,offset.x,0).normalized()
@@ -236,11 +257,13 @@ func _physics_process(delta: float) -> void:
 				landing.append(j)
 	follow.position.x = lerpf(follow.position.x,torso.position.x,1.0-exp(-5.0*delta))
 	counter.text = str(catches)
-	status.text = "REGRABS"
+	status.text = "ПЕРЕХВАТЫ"
 	if torso.position.y < -3.0 or absf(torso.position.x)>35.0:
 		get_tree().reload_current_scene()
 
 func set_pose(value: String) -> void:
+	if value != "":
+		start_motion()
 	pose = value
 
 func pose_button(parent: Control, name_text: String) -> void:
@@ -284,7 +307,7 @@ func make_ui() -> void:
 	var right := VBoxContainer.new()
 	root.add_child(right)
 	right.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
-	right.offset_left = -112
+	right.offset_left = -152
 	right.offset_right = -20
 	right.offset_top = -156
 	right.add_theme_constant_override("separation",12)
@@ -307,18 +330,18 @@ func make_ui() -> void:
 	slow_button.button_up.connect(func(): Engine.time_scale = 1.0)
 	var reset := button(root,"↻")
 	reset.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	reset.offset_left = -78
+	reset.offset_left = -142
 	reset.offset_right = -10
 	reset.offset_top = 10
-	reset.offset_bottom = 78
+	reset.offset_bottom = 68
 	reset.pressed.connect(func(): get_tree().reload_current_scene())
 
 func button(parent: Control, glyph: String) -> Button:
 	var b := Button.new()
-	b.text = glyph
-	b.custom_minimum_size = Vector2(92,64)
+	b.text = str(RU.get(glyph,glyph))
+	b.custom_minimum_size = Vector2(132,58)
 	b.focus_mode = Control.FOCUS_NONE
-	b.add_theme_font_size_override("font_size",18)
+	b.add_theme_font_size_override("font_size",16)
 	for state in ["normal","pressed","hover","focus"]:
 		var style := StyleBoxFlat.new()
 		style.bg_color = Color(0.12,0.18,0.24,0.72) if state != "pressed" else Color("#347cdd")
