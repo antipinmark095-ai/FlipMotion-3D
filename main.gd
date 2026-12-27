@@ -14,6 +14,14 @@ var status: Label
 var catches := 0
 var drive := 0.0
 var tuck := false
+var pose := ""
+var motors: Array[HingeJoint3D] = []
+var targets: Array[float] = []
+var follow: Camera3D
+var bars: Array[StaticBody3D] = []
+var feet: Array[RigidBody3D] = []
+var landing: Array[PinJoint3D] = []
+var stick := false
 var cooldown := 0.0
 var held := false
 var grab_requested := true
@@ -87,6 +95,10 @@ func hinge(a: PhysicsBody3D, b: PhysicsBody3D, p: Vector3, lower: float, upper: 
 	j.set_flag(HingeJoint3D.FLAG_USE_LIMIT,true)
 	j.set_param(HingeJoint3D.PARAM_LIMIT_LOWER,lower)
 	j.set_param(HingeJoint3D.PARAM_LIMIT_UPPER,upper)
+	motors.append(j)
+	targets.append(0.0)
+	j.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR,true)
+	j.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE,0.65)
 
 func _ready() -> void:
 	var cfg := ConfigFile.new()
@@ -108,6 +120,11 @@ func _ready() -> void:
 	for z in [-1.25,1.25]:
 		fixed(Vector3(0,2.4,z),Vector3(0.13,4.8,0.13),Color("#526779"),false)
 	anchor = fixed(BAR,Vector3(0.16,0.16,2.65),Color("#e0a344"),false)
+	bars.append(anchor)
+	for x in [-9.0,-4.5,4.5,9.0,13.5]:
+		bars.append(fixed(Vector3(x,4.8,0),Vector3(0.16,0.16,2.65),Color("#e0a344"),false))
+		for z in [-1.25,1.25]:
+			fixed(Vector3(x,2.4,z),Vector3(0.13,4.8,0.13),Color("#526779"),false)
 	var skin := Color("#e9b18b")
 	var shirt := Color("#347cdd")
 	var pants := Color("#263951")
@@ -136,6 +153,7 @@ func _ready() -> void:
 		hinge(shin,foot,Vector3(0,1.48,lz),-0.5,0.5)
 		legs.append(thigh)
 		legs.append(shin)
+		feet.append(foot)
 	attach(false)
 	torso.apply_central_impulse(Vector3(3.0,0,0))
 	var camera := Camera3D.new()
@@ -144,11 +162,12 @@ func _ready() -> void:
 	camera.size = 6.5
 	camera.position = Vector3(0,3.1,14)
 	camera.current = true
+	follow = camera
 	make_ui()
 
 func attach(count: bool) -> void:
 	for hand in hands:
-		var p := Vector3(BAR.x,BAR.y,hand.position.z)
+		var p := Vector3(anchor.position.x,anchor.position.y,hand.position.z)
 		grips.append(pin(anchor,hand,p))
 	held = true
 	if count:
@@ -167,28 +186,70 @@ func release() -> void:
 	held = false
 	cooldown = 0.35
 	grab_requested = true
-	for b in bodies:
-		b.apply_central_impulse(Vector3(0,1.6,0)*b.mass)
+	
 
 func _physics_process(delta: float) -> void:
-	var d := drive + Input.get_axis("ui_left","ui_right")
-	torso.apply_central_force(Vector3(d*25.0,0,0))
-	torso.apply_torque(Vector3(0,0,-d*10.0))
-	for leg in legs:
-		leg.apply_torque(Vector3(0,0,-d*3.0 + (5.0 if tuck else 0.0)))
+	var desired := [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]
+	if pose == "ARCH":
+		desired[1] = -0.4
+		for i in [5,11]:
+			desired[i] = -0.8
+	elif pose == "TUCK" or pose == "SQUAT":
+		for i in [5,11]:
+			desired[i] = 1.1
+		for i in [6,12]:
+			desired[i] = 1.8
+	elif pose == "PIKE":
+		for i in [5,11]:
+			desired[i] = 1.2
+	for i in range(motors.size()):
+		var j := motors[i]
+		var a := j.get_node(j.node_a) as RigidBody3D
+		var b := j.get_node(j.node_b) as RigidBody3D
+		var error := wrapf(float(desired[i]) - (b.rotation.z-a.rotation.z),-PI,PI)
+		j.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY,clampf(error*9.0,-12.0,12.0))
+		j.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE,0.8 if pose != "" else 0.3)
+	if held and pose == "ARCH":
+		var offset := torso.position-anchor.position
+		var tangent := Vector3(-offset.y,offset.x,0).normalized()
+		torso.apply_central_force(tangent*22.0)
 	if Input.is_action_just_pressed("ui_accept"):
 		release()
 	cooldown -= delta
-	if not held and grab_requested and cooldown <= 0.0:
-		var near := true
-		for hand in hands:
-			var target := Vector3(BAR.x,BAR.y,hand.position.z)
-			if hand.position.distance_to(target) > 0.55:
-				near = false
-		if near:
-			attach(true)
+	if not held and grab_requested and cooldown <= 0.0 and pose != "TUCK":
+		for bar in bars:
+			var near := true
+			for hand in hands:
+				if hand.position.distance_to(Vector3(bar.position.x,bar.position.y,hand.position.z)) > 0.65:
+					near = false
+			if near:
+				anchor = bar
+				attach(true)
+				break
+	if stick and not held and landing.is_empty():
+		for foot in feet:
+			if foot.position.y < 0.22:
+				var j := PinJoint3D.new()
+				add_child(j)
+				j.position = foot.position
+				j.node_a = j.get_path_to(foot)
+				landing.append(j)
+	follow.position.x = lerpf(follow.position.x,torso.position.x,1.0-exp(-5.0*delta))
 	counter.text = str(catches)
-	status.text = "HOLDING" if held else "FLYING"
+	status.text = "REGRABS"
+	if torso.position.y < -3.0 or absf(torso.position.x)>35.0:
+		get_tree().reload_current_scene()
+
+func set_pose(value: String) -> void:
+	pose = value
+
+func pose_button(parent: Control, name_text: String) -> void:
+	var b := button(parent,name_text)
+	b.button_down.connect(func(): set_pose(name_text))
+	b.button_up.connect(func():
+		if pose == name_text:
+			set_pose("")
+	)
 
 func make_ui() -> void:
 	var layer := CanvasLayer.new()
@@ -218,25 +279,32 @@ func make_ui() -> void:
 	root.add_child(left)
 	left.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
 	left.offset_left = 20
-	left.offset_top = -95
+	left.offset_top = -156
 	left.add_theme_constant_override("separation",12)
 	var right := VBoxContainer.new()
 	root.add_child(right)
 	right.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
 	right.offset_left = -112
 	right.offset_right = -20
-	right.offset_top = -95
+	right.offset_top = -156
 	right.add_theme_constant_override("separation",12)
-	var a := button(left,"↶")
-	a.button_down.connect(func(): drive = -1.0)
-	a.button_up.connect(func(): drive = 0.0)
-	var b := button(left,"↷")
-	b.button_down.connect(func(): drive = 1.0)
-	b.button_up.connect(func(): drive = 0.0)
-	button(right,"↥").pressed.connect(release)
-	var t := button(right,"●")
-	t.button_down.connect(func(): tuck = true)
-	t.button_up.connect(func(): tuck = false)
+	pose_button(left,"ARCH")
+	pose_button(left,"PIKE")
+	pose_button(left,"LAYOUT")
+	pose_button(right,"TUCK")
+	pose_button(right,"SQUAT")
+	button(right,"LET GO").pressed.connect(release)
+	button(right,"STICK").pressed.connect(func():
+		stick = not stick
+		if not stick:
+			for j in landing:
+				j.queue_free()
+			landing.clear()
+	)
+	var slow_button := button(root,"SLOW")
+	slow_button.position = Vector2(12,12)
+	slow_button.button_down.connect(func(): Engine.time_scale = 0.35)
+	slow_button.button_up.connect(func(): Engine.time_scale = 1.0)
 	var reset := button(root,"↻")
 	reset.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	reset.offset_left = -78
@@ -248,13 +316,13 @@ func make_ui() -> void:
 func button(parent: Control, glyph: String) -> Button:
 	var b := Button.new()
 	b.text = glyph
-	b.custom_minimum_size = Vector2(92,92)
+	b.custom_minimum_size = Vector2(92,64)
 	b.focus_mode = Control.FOCUS_NONE
-	b.add_theme_font_size_override("font_size",40)
+	b.add_theme_font_size_override("font_size",18)
 	for state in ["normal","pressed","hover","focus"]:
 		var style := StyleBoxFlat.new()
-		style.bg_color = Color("#34485e") if state != "pressed" else Color("#347cdd")
-		style.set_corner_radius_all(46)
+		style.bg_color = Color(0.12,0.18,0.24,0.72) if state != "pressed" else Color("#347cdd")
+		style.set_corner_radius_all(18)
 		b.add_theme_stylebox_override(state,style)
 	parent.add_child(b)
 	return b
