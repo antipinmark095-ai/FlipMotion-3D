@@ -41,6 +41,7 @@ jobs:
           test -s "$XDG_DATA_HOME/godot/export_templates/4.3.stable/android_debug.apk"
           "$ANDROID_HOME/platform-tools/adb" start-server
           godot --headless --editor --import --quit
+          sed -i '/^\[preset.0.options\]/a package/signed=true\narchitectures/x86=false\narchitectures/x86_64=false\nkeystore/debug="'"$HOME"'/.android/debug.keystore"\nkeystore/debug_user="androiddebugkey"\nkeystore/debug_password="android"' export_presets.cfg
           godot --headless --verbose --export-debug Android "$PWD/build/FlipMotion.apk"
           test -s build/FlipMotion.apk
       - uses: actions/upload-artifact@v4
